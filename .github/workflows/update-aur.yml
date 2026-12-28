@@ -84,13 +84,17 @@ jobs:
           git push
 
       - name: Push PKGBUILD and .SRCINFO to AUR
-        if: (steps.check.outputs.needs_update == 'true' || inputs.force_push_aur == true) && secrets.AUR_SSH_PRIVATE_KEY != ''
+        if: steps.check.outputs.needs_update == 'true' || inputs.force_push_aur == true
         env:
           LATEST_VER: ${{ steps.check.outputs.latest }}
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
           AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
         run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "AUR_SSH_PRIVATE_KEY secret is not set; skipping AUR push."
+            exit 0
+          fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
