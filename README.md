@@ -36,7 +36,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/aur_snx_rs_bin -C "aur-snx-rs-bin" -N ""
    - `AUR_USERNAME`: o teu username do AUR
    - `AUR_EMAIL`: o teu email do AUR
 
-A partir daí, a GitHub Action verifica de 6 em 6 horas se saiu uma nova release de `ancwrd1/snx-rs`. Quando sair, atualiza automaticamente o `PKGBUILD`, regenera o `.SRCINFO`, faz commit no GitHub e faz push para o AUR!
+A partir daí, a GitHub Action verifica de 1 em 1 hora se saiu uma nova release de `ancwrd1/snx-rs`. Quando sair, atualiza automaticamente o `PKGBUILD`, regenera o `.SRCINFO`, faz commit no GitHub e faz push para o AUR!
 
 ## Instalação no teu Arch
 Depois de publicado (ou localmente com `makepkg -si`):
