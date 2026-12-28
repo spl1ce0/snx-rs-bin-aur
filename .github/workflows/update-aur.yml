@@ -2,8 +2,8 @@ name: Auto-update snx-rs-bin AUR package
 
 on:
   schedule:
-    # Check for new upstream releases every hour
-    - cron: '0 * * * *'
+    # Check for new upstream releases every 30 minutes (offset from :00 to avoid GitHub Actions load spikes)
+    - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
       force_push_aur:
