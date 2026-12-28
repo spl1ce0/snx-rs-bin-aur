@@ -1,0 +1,115 @@
+name: Auto-update snx-rs-bin AUR package
+
+on:
+  schedule:
+    # Check for new upstream releases every 6 hours
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_push_aur:
+        description: 'Force push current PKGBUILD/.SRCINFO to AUR even if version unchanged'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check upstream release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CURRENT_VER=$(grep -E '^pkgver=' PKGBUILD | cut -d'=' -f2)
+          LATEST_TAG=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/ancwrd1/snx-rs/releases/latest \
+            | jq -r '.tag_name')
+          LATEST_VER="${LATEST_TAG#v}"
+
+          if [ -z "$LATEST_VER" ] || [ "$LATEST_VER" = "null" ]; then
+            echo "Failed to fetch latest version"
+            exit 1
+          fi
+
+          echo "Current: ${CURRENT_VER} | Upstream: ${LATEST_VER}"
+          echo "current=${CURRENT_VER}" >> "$GITHUB_OUTPUT"
+          echo "latest=${LATEST_VER}" >> "$GITHUB_OUTPUT"
+
+          if [ "$CURRENT_VER" != "$LATEST_VER" ]; then
+            echo "needs_update=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs_update=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update PKGBUILD and regenerate .SRCINFO
+        if: steps.check.outputs.needs_update == 'true'
+        env:
+          LATEST_VER: ${{ steps.check.outputs.latest }}
+        run: |
+          BASE_URL="https://github.com/ancwrd1/snx-rs/releases/download/v${LATEST_VER}"
+          curl -fSL -o /tmp/snx-x86_64.tar.xz "${BASE_URL}/snx-rs-v${LATEST_VER}-webkit-linux-x86_64.tar.xz"
+          curl -fSL -o /tmp/snx-arm64.tar.xz "${BASE_URL}/snx-rs-v${LATEST_VER}-webkit-linux-arm64.tar.xz"
+
+          SHA_X86_64=$(sha256sum /tmp/snx-x86_64.tar.xz | awk '{print $1}')
+          SHA_AARCH64=$(sha256sum /tmp/snx-arm64.tar.xz | awk '{print $1}')
+
+          sed -i "s/^pkgver=.*/pkgver=${LATEST_VER}/" PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          sed -i "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('${SHA_X86_64}')/" PKGBUILD
+          sed -i "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('${SHA_AARCH64}')/" PKGBUILD
+
+          docker run --rm -v "${PWD}:/pkg" -w /pkg archlinux:latest \
+            bash -c 'useradd -m builder && su builder -c "makepkg --printsrcinfo"' > .SRCINFO
+
+          echo "Updated PKGBUILD and .SRCINFO to v${LATEST_VER}"
+
+      - name: Commit and push to GitHub
+        if: steps.check.outputs.needs_update == 'true'
+        env:
+          LATEST_VER: ${{ steps.check.outputs.latest }}
+        run: |
+          git config user.name "${{ secrets.AUR_USERNAME || 'github-actions[bot]' }}"
+          git config user.email "${{ secrets.AUR_EMAIL || 'github-actions[bot]@users.noreply.github.com' }}"
+          git add PKGBUILD .SRCINFO
+          git commit -m "Update to v${LATEST_VER}"
+          git push
+
+      - name: Push PKGBUILD and .SRCINFO to AUR
+        if: (steps.check.outputs.needs_update == 'true' || inputs.force_push_aur == true) && secrets.AUR_SSH_PRIVATE_KEY != ''
+        env:
+          LATEST_VER: ${{ steps.check.outputs.latest }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts
+
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/snx-rs-bin.git /tmp/aur-repo
+
+          cp PKGBUILD .SRCINFO /tmp/aur-repo/
+          cd /tmp/aur-repo
+          git config user.name "${AUR_USERNAME:-AUR Bot}"
+          git config user.email "${AUR_EMAIL:-aur-bot@users.noreply.github.com}"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add PKGBUILD .SRCINFO
+            git commit -m "Update to v${LATEST_VER}"
+            git push origin master
+            echo "Pushed v${LATEST_VER} to AUR"
+          else
+            echo "AUR is already up to date"
+          fi
